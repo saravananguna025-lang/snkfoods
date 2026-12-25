@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">
+<rect width="800" height="800" fill="#FFF6EC"/><circle cx="400" cy="330" r="255" fill="#7A1F1F" opacity="0.08"/>
+<circle cx="400" cy="330" r="205" fill="#7A1F1F" opacity="0.10"/>
+<text x="400" y="72" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="700" letter-spacing="5" fill="#7A1F1F">SNK FOODS</text>
+<text x="400" y="104" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" letter-spacing="4" fill="#7A1F1F" opacity="0.75">PREMIUM GROCERY</text>
+<g transform="translate(0,-38)"><ellipse cx="400" cy="405" rx="185" ry="72" fill="#FFFFFF"/>
+<ellipse cx="330" cy="380" rx="95" ry="55" fill="#FFFFFF"/><ellipse cx="465" cy="378" rx="100" ry="58" fill="#FFFDF5"/>
+<g fill="#E9B44C"><circle cx="315" cy="385" r="17"/><circle cx="380" cy="360" r="17"/><circle cx="450" cy="358" r="17"/><circle cx="505" cy="390" r="17"/><circle cx="350" cy="410" r="17"/><circle cx="430" cy="402" r="17"/></g>
+<path d="M205 430 Q400 505 595 430 L560 545 Q400 625 240 545 Z" fill="#7A1F1F"/>
+<path d="M205 430 Q400 505 595 430 L585 465 Q400 535 215 465 Z" fill="#E9B44C"/>
+<ellipse cx="400" cy="612" rx="120" ry="16" fill="#7A1F1F" opacity="0.18"/></g>
+<text x="400" y="650" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="58" font-weight="800" fill="#7A1F1F"><tspan x="400" dy="0">Qarshi Bazoori</tspan><tspan x="400" dy="66">Syrup</tspan></text>
+<text x="400" y="772" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" letter-spacing="2" fill="#7A1F1F" opacity="0.8">800ml</text></svg>
