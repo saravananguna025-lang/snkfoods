@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">
+<rect width="800" height="800" fill="#FFF6EC"/>
+<circle cx="400" cy="330" r="255" fill="#7A1F1F" opacity="0.08"/>
+<circle cx="400" cy="330" r="205" fill="#7A1F1F" opacity="0.10"/>
+<text x="400" y="72" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="700" letter-spacing="5" fill="#7A1F1F">SNK FOODS</text>
+<text x="400" y="104" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" letter-spacing="4" fill="#7A1F1F" opacity="0.75">PREMIUM GROCERY</text>
+<g transform="translate(0,-38)">
+<ellipse cx="400" cy="405" rx="185" ry="72" fill="#FFFFFF"/>
+<path d="M300 405 Q400 300 500 405 Q400 440 300 405Z" fill="#E9B44C"/>
+<path d="M205 430 Q400 505 595 430 L560 545 Q400 625 240 545 Z" fill="#7A1F1F"/>
+<path d="M205 430 Q400 505 595 430 L585 465 Q400 535 215 465 Z" fill="#E9B44C"/>
+<ellipse cx="400" cy="612" rx="120" ry="16" fill="#7A1F1F" opacity="0.18"/>
+</g>
+<text x="400" y="650" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="58" font-weight="800" fill="#7A1F1F"><tspan x="400" dy="0">Annam Cardamom</tspan><tspan x="400" dy="66">Powder</tspan></text>
+<text x="400" y="772" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" letter-spacing="2" fill="#7A1F1F" opacity="0.8">75g</text>
+</svg>

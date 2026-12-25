@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">
+<rect width="800" height="800" fill="#FAF5FF"/>
+<circle cx="400" cy="330" r="255" fill="#581C87" opacity="0.08"/>
+<circle cx="400" cy="330" r="205" fill="#581C87" opacity="0.10"/>
+<text x="400" y="72" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="700" letter-spacing="5" fill="#581C87">SNK FOODS</text>
+<text x="400" y="104" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" letter-spacing="4" fill="#581C87" opacity="0.75">PREMIUM GROCERY</text>
+<g transform="translate(0,-38)">
+<ellipse cx="400" cy="405" rx="185" ry="72" fill="#FFFFFF"/>
+<path d="M300 405 Q400 300 500 405 Q400 440 300 405Z" fill="#F9A8D4"/>
+<path d="M205 430 Q400 505 595 430 L560 545 Q400 625 240 545 Z" fill="#581C87"/>
+<path d="M205 430 Q400 505 595 430 L585 465 Q400 535 215 465 Z" fill="#F9A8D4"/>
+<ellipse cx="400" cy="612" rx="120" ry="16" fill="#581C87" opacity="0.18"/>
+</g>
+<text x="400" y="650" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="58" font-weight="800" fill="#581C87"><tspan x="400" dy="0">Badia Nutmeg</tspan><tspan x="400" dy="66">Powder</tspan></text>
+<text x="400" y="772" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" letter-spacing="2" fill="#581C87" opacity="0.8">56g</text>
+</svg>
