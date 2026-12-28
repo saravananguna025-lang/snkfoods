@@ -434,8 +434,8 @@
   </div>
 
   <div class="search-section" style="display:flex; gap:8px; align-items:center;">
-    <input type="text" id="searchBar" oninput="filterProducts()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); filterProducts(); document.getElementById('searchBar').blur(); }" placeholder="Search products (e.g., Onion, Rice, Ghee)..." class="search-box" style="flex:1;">
-    <button type="button" onclick="filterProducts()" aria-label="Search" style="flex-shrink:0; width:46px; height:46px; border-radius:50%; border:none; background:var(--primary); color:#fff; font-size:18px; cursor:pointer; display:flex; align-items:center; justify-content:center;">🔍</button>
+    <input type="text" id="searchBar" oninput="filterProducts()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); filterProducts(true); document.getElementById('searchBar').blur(); }" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Search products (e.g., Onion, Rice, Ghee)..." class="search-box" style="flex:1;">
+    <button type="button" onclick="filterProducts(true)" aria-label="Search" style="flex-shrink:0; width:46px; height:46px; border-radius:50%; border:none; background:var(--primary); color:#fff; font-size:18px; cursor:pointer; display:flex; align-items:center; justify-content:center;">🔍</button>
   </div>
 
   <section class="front-greet-section" id="deliveryCheckSection" style="padding-top:6px;">
@@ -453,10 +453,15 @@
     <div class="mixed-dots" id="mixedFeedDots"></div>
   </section>
 
-  <section class="front-greet-section">
+  <section class="front-greet-section" id="greetCirclesSection">
     <h4>Explore Our Categories</h4>
     <div class="circle-grid" id="greetCircles"></div>
   </section>
+
+  <div id="searchResultsBar" style="display:none; max-width:500px; margin:10px auto 0; padding:10px 16px; font-size:13px; font-weight:700; color:var(--primary); align-items:center; justify-content:space-between; gap:10px;">
+    <span id="searchResultsText"></span>
+    <button type="button" onclick="clearProductSearch()" style="background:#F1F5F9; color:var(--primary); border:1px solid #CBD5E1; padding:6px 14px; border-radius:20px; font-size:12px; font-weight:700; cursor:pointer;">✕ Clear</button>
+  </div>
 
   <div id="noResultsMsg" class="empty-note" style="display:none; padding: 40px 16px;">
     😕 No products found for "<span id="noResultsQuery"></span>".<br>
@@ -1026,25 +1031,134 @@ function clearSearchAndGoTo(catId) {
   if(el) el.scrollIntoView({ behavior: 'smooth' });
 }
 
-function filterProducts() {
+// ---------- Smart product search ----------
+// Spelling variants + Tamil/Hindi names -> one common word, so "dhal", "paruppu", "daal" all find "Dal".
+const SEARCH_SYNONYMS = {
+  dhal:'dal', dhall:'dal', daal:'dal', dall:'dal', paruppu:'dal', parupu:'dal', dhaal:'dal',
+  chili:'chilli', chilly:'chilli', chillies:'chilli', chilies:'chilli', mirchi:'chilli', milagai:'chilli', molagai:'chilli',
+  vengayam:'onion', pyaz:'onion', pyaaz:'onion', kanda:'onion',
+  thakkali:'tomato', tamatar:'tomato',
+  urulai:'potato', urulaikizhangu:'potato', aloo:'potato', alu:'potato',
+  arisi:'rice', chawal:'rice',
+  nei:'ghee', neyyi:'ghee',
+  thayir:'curd', thayiru:'curd', dahi:'curd', yoghurt:'curd', yogurt:'curd',
+  ennai:'oil', ennei:'oil', tel:'oil',
+  maavu:'flour', mavu:'flour', aata:'atta',
+  manjal:'turmeric', haldi:'turmeric',
+  jeeragam:'cumin', jeera:'cumin', jira:'cumin',
+  kadugu:'mustard', rai:'mustard',
+  milagu:'pepper', 
+  inji:'ginger', adrak:'ginger',
+  poondu:'garlic', vellaipoondu:'garlic', lahsun:'garlic',
+  kothamalli:'coriander', kothamali:'coriander', dhania:'coriander', dhaniya:'coriander', cilantro:'coriander',
+  pudina:'mint', puthina:'mint',
+  vendakkai:'okra', bhindi:'okra', ladyfinger:'okra',
+  kathirikai:'brinjal', baingan:'brinjal', eggplant:'brinjal', aubergine:'brinjal',
+  murungakkai:'drumstick', moringa:'drumstick',
+  ragi:'ragi', kezhvaragu:'ragi', kelvaragu:'ragi',
+  sakkarai:'sugar', vellam:'jaggery', gur:'jaggery',
+  biriyani:'biryani', briyani:'biryani', biriani:'biryani', biryany:'biryani',
+  masaala:'masala', massala:'masala',
+  pappad:'papad', appalam:'papad', poppadom:'papad', pappadam:'papad',
+  achar:'pickle', oorugai:'pickle', urugai:'pickle',
+  rava:'rava', sooji:'rava', suji:'rava', semolina:'rava',
+  panir:'paneer'
+};
+function normalizeSearchText(str) {
+  return String(str || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+function stemSearchWord(w) {
+  if(SEARCH_SYNONYMS[w]) w = SEARCH_SYNONYMS[w];
+  if(w.length > 4 && w.endsWith('ies')) w = w.slice(0, -3) + 'y';
+  else if(w.length > 4 && /(oes|ches|shes|xes)$/.test(w)) w = w.slice(0, -2);
+  else if(w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) w = w.slice(0, -1);
+  if(SEARCH_SYNONYMS[w]) w = SEARCH_SYNONYMS[w];
+  return w;
+}
+function searchWords(str) {
+  return normalizeSearchText(str).split(' ').filter(Boolean).map(stemSearchWord);
+}
+// Allows one wrong / missing / extra letter for words of 5+ letters ("basmathi", "panner")
+function withinOneEdit(a, b) {
+  if(a === b) return true;
+  const la = a.length, lb = b.length;
+  if(Math.abs(la - lb) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while(i < la && j < lb) {
+    if(a[i] === b[j]) { i++; j++; continue; }
+    if(++edits > 1) return false;
+    if(la > lb) i++; else if(lb > la) j++; else { i++; j++; }
+  }
+  return edits + (la - i) + (lb - j) <= 1;
+}
+const _searchIndexCache = new Map();
+function getProductSearchWords(name, catName) {
+  const key = name + '||' + (catName || '');
+  let entry = _searchIndexCache.get(key);
+  if(!entry) {
+    const words = searchWords(name + ' ' + (catName || ''));
+    entry = { words, joined: words.join(' ') };
+    _searchIndexCache.set(key, entry);
+  }
+  return entry;
+}
+// Every word the customer typed must match some word in the product name (any order).
+function productMatchesSearch(name, catName, queryWords) {
+  if(!queryWords.length) return true;
+  const p = getProductSearchWords(name, catName);
+  return queryWords.every(q => {
+    if(p.joined.includes(q)) return true;
+    if(q.length >= 5) return p.words.some(w => withinOneEdit(q, w) || (w.length > q.length && withinOneEdit(q, w.slice(0, q.length))));
+    return false;
+  });
+}
+
+let _lastSearchQuery = '';
+function clearProductSearch() {
+  const sb = document.getElementById('searchBar');
+  if(sb) sb.value = '';
+  filterProducts();
+}
+function scrollToSearchResults() {
+  const target = document.getElementById('searchResultsBar');
+  const searchSection = document.querySelector('.search-section');
+  if(!target) return;
+  const stickyH = (searchSection ? searchSection.offsetHeight : 70) + 80;
+  const y = target.getBoundingClientRect().top + window.scrollY - stickyH;
+  window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+}
+
+function filterProducts(forceScroll) {
   try {
-    const query = document.getElementById('searchBar').value.toLowerCase().trim();
+    const rawQuery = document.getElementById('searchBar').value.trim();
+    const queryWords = searchWords(rawQuery);
+    const isSearching = queryWords.length > 0;
+    // Make sure we are on the Home view, otherwise results are invisible
+    const homeView = document.getElementById('view-home');
+    if(isSearching && homeView && getComputedStyle(homeView).display === 'none' && typeof switchView === 'function') {
+      try { switchView('home'); } catch(e) {}
+    }
     // During search, render ALL products (all pages) so search covers everything;
     // when cleared, go back to paginated view.
-    const needAll = query !== '';
-    if(needAll !== (window._renderAllMode === true)) {
-      window._renderAllMode = needAll;
+    if(isSearching !== (window._renderAllMode === true)) {
+      window._renderAllMode = isSearching;
       renderCatalog();
     }
-    let anyMatch = false;
+    let matchCount = 0;
     catalog.forEach(cat => {
-      let categoryHasMatches = false;
+      let categoryHasMatches = false, catMatchCount = 0;
       (cat.items || []).forEach(([name], itemIdx) => {
         const cardEl = document.getElementById(`card-${cat.id}-${itemIdx}`);
         if(cardEl && name) {
-          if(name.toLowerCase().includes(query)) {
+          if(productMatchesSearch(name, '', queryWords)) {
             cardEl.style.display = 'flex';
             categoryHasMatches = true;
+            catMatchCount++;
+            if(isSearching) matchCount++;
           } else {
             cardEl.style.display = 'none';
           }
@@ -1052,20 +1166,40 @@ function filterProducts() {
       });
       const sectionEl = document.getElementById(`cat-${cat.id}`);
       if(sectionEl) {
-        sectionEl.style.display = (categoryHasMatches || query === "") ? 'block' : 'none';
+        sectionEl.style.display = (categoryHasMatches || !isSearching) ? 'block' : 'none';
+        const pillEl = sectionEl.querySelector('.cat-count-pill');
+        if(pillEl) pillEl.textContent = isSearching ? catMatchCount : (cat.items || []).length;
       }
-      if(categoryHasMatches) anyMatch = true;
     });
+
+    // While searching, hide the home-page blocks between the search bar and the results
+    ['deliveryCheckSection', 'greetCirclesSection', 'catnav'].forEach(id => {
+      const el = document.getElementById(id);
+      if(el) el.style.display = isSearching ? 'none' : '';
+    });
+    if(isSearching) {
+      const mixedEl = document.getElementById('mixedFeedSection');
+      if(mixedEl) mixedEl.style.display = 'none';
+    }
+
+    const barEl = document.getElementById('searchResultsBar');
+    const barText = document.getElementById('searchResultsText');
+    if(barEl) barEl.style.display = (isSearching && matchCount > 0) ? 'flex' : 'none';
+    if(barText) barText.textContent = `🔍 ${matchCount} product${matchCount === 1 ? '' : 's'} found for "${rawQuery}"`;
 
     const noResultsEl = document.getElementById('noResultsMsg');
     const noResultsQueryEl = document.getElementById('noResultsQuery');
-    if(query !== "" && !anyMatch) {
+    if(isSearching && matchCount === 0) {
       if(noResultsEl) noResultsEl.style.display = 'block';
-      if(noResultsQueryEl) noResultsQueryEl.textContent = document.getElementById('searchBar').value.trim();
-      logMissedSearch(document.getElementById('searchBar').value.trim());
+      if(noResultsQueryEl) noResultsQueryEl.textContent = rawQuery;
+      logMissedSearch(rawQuery);
     } else {
       if(noResultsEl) noResultsEl.style.display = 'none';
     }
+
+    // Bring results into view: on Enter / 🔍 button, or when a new search starts
+    if(isSearching && (forceScroll === true || _lastSearchQuery === '')) scrollToSearchResults();
+    _lastSearchQuery = isSearching ? rawQuery : '';
   } catch(err) {
     console.log('Search error:', err);
   }
