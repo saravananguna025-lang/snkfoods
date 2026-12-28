@@ -434,7 +434,7 @@
   </div>
 
   <div class="search-section" style="display:flex; gap:8px; align-items:center;">
-    <input type="text" id="searchBar" oninput="filterProducts()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); filterProducts(true); document.getElementById('searchBar').blur(); }" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Search products (e.g., Onion, Rice, Ghee)..." class="search-box" style="flex:1;">
+    <input type="text" id="searchBar" oninput="scheduleProductSearch()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); filterProducts(true); document.getElementById('searchBar').blur(); }" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Search products (e.g., Onion, Rice, Ghee)..." class="search-box" style="flex:1;">
     <button type="button" onclick="filterProducts(true)" aria-label="Search" style="flex-shrink:0; width:46px; height:46px; border-radius:50%; border:none; background:var(--primary); color:#fff; font-size:18px; cursor:pointer; display:flex; align-items:center; justify-content:center;">🔍</button>
   </div>
 
@@ -1132,45 +1132,55 @@ function scrollToSearchResults() {
   window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
 }
 
+// Typing never waits for the search: it runs 220ms after the last key press
+let _searchDebounceTimer = null;
+function scheduleProductSearch() {
+  clearTimeout(_searchDebounceTimer);
+  _searchDebounceTimer = setTimeout(() => filterProducts(), 220);
+}
+
+const SEARCH_MAX_RESULTS = 120;
 function filterProducts(forceScroll) {
   try {
+    clearTimeout(_searchDebounceTimer);
     const rawQuery = document.getElementById('searchBar').value.trim();
     const queryWords = searchWords(rawQuery);
-    const isSearching = queryWords.length > 0;
+    const isSearching = queryWords.join('').length > 0;
     // Make sure we are on the Home view, otherwise results are invisible
     const homeView = document.getElementById('view-home');
     if(isSearching && homeView && getComputedStyle(homeView).display === 'none' && typeof switchView === 'function') {
       try { switchView('home'); } catch(e) {}
     }
-    // During search, render ALL products (all pages) so search covers everything;
-    // when cleared, go back to paginated view.
-    if(isSearching !== (window._renderAllMode === true)) {
-      window._renderAllMode = isSearching;
+
+    // Find matches first (fast, no page building), then build ONLY the matching cards
+    let matchCount = 0;
+    const matches = {};
+    if(isSearching) {
+      catalog.forEach(cat => {
+        const idxs = [];
+        (cat.items || []).forEach((item, itemIdx) => {
+          if(item && item[0] && productMatchesSearch(item[0], '', queryWords)) {
+            matchCount++;
+            if(matchCount <= SEARCH_MAX_RESULTS) idxs.push(itemIdx);
+          }
+        });
+        if(idxs.length) matches[cat.id] = idxs;
+      });
+    }
+    const signature = isSearching ? JSON.stringify(matches) : '';
+    if(isSearching) {
+      window._searchMatches = matches;
+      if(window._renderAllMode !== true || window._lastSearchSignature !== signature) {
+        window._renderAllMode = true;
+        window._lastSearchSignature = signature;
+        renderCatalog();
+      }
+    } else if(window._renderAllMode === true) {
+      window._renderAllMode = false;
+      window._searchMatches = null;
+      window._lastSearchSignature = '';
       renderCatalog();
     }
-    let matchCount = 0;
-    catalog.forEach(cat => {
-      let categoryHasMatches = false, catMatchCount = 0;
-      (cat.items || []).forEach(([name], itemIdx) => {
-        const cardEl = document.getElementById(`card-${cat.id}-${itemIdx}`);
-        if(cardEl && name) {
-          if(productMatchesSearch(name, '', queryWords)) {
-            cardEl.style.display = 'flex';
-            categoryHasMatches = true;
-            catMatchCount++;
-            if(isSearching) matchCount++;
-          } else {
-            cardEl.style.display = 'none';
-          }
-        }
-      });
-      const sectionEl = document.getElementById(`cat-${cat.id}`);
-      if(sectionEl) {
-        sectionEl.style.display = (categoryHasMatches || !isSearching) ? 'block' : 'none';
-        const pillEl = sectionEl.querySelector('.cat-count-pill');
-        if(pillEl) pillEl.textContent = isSearching ? catMatchCount : (cat.items || []).length;
-      }
-    });
 
     // While searching, hide the home-page blocks between the search bar and the results
     ['deliveryCheckSection', 'greetCirclesSection', 'catnav'].forEach(id => {
@@ -1185,7 +1195,9 @@ function filterProducts(forceScroll) {
     const barEl = document.getElementById('searchResultsBar');
     const barText = document.getElementById('searchResultsText');
     if(barEl) barEl.style.display = (isSearching && matchCount > 0) ? 'flex' : 'none';
-    if(barText) barText.textContent = `🔍 ${matchCount} product${matchCount === 1 ? '' : 's'} found for "${rawQuery}"`;
+    if(barText) barText.textContent = matchCount > SEARCH_MAX_RESULTS
+      ? `🔍 Showing ${SEARCH_MAX_RESULTS} of ${matchCount} products for "${rawQuery}" — type more to narrow down`
+      : `🔍 ${matchCount} product${matchCount === 1 ? '' : 's'} found for "${rawQuery}"`;
 
     const noResultsEl = document.getElementById('noResultsMsg');
     const noResultsQueryEl = document.getElementById('noResultsQuery');
@@ -1698,9 +1710,18 @@ function renderCatalog(){
     </div>`;
   }
 
+  const searchMatchMap = (window._renderAllMode === true && window._searchMatches) ? window._searchMatches : null;
+  const sectionsHtml = [];
   catsToRender.forEach((cat)=>{
     let cardsHtml = '';
     const showAll = window._renderAllMode === true;
+    if(searchMatchMap) {
+      const idxs = searchMatchMap[cat.id];
+      if(!idxs || !idxs.length) return;
+      idxs.forEach(i => { if(cat.items[i]) cardsHtml += buildProductCardHtml(cat, cat.items[i], i); });
+      sectionsHtml.push(`<div class="cat-section" id="cat-${cat.id}"><div class="cat-head"><h3>${cat.name}</h3><span class="cat-count-pill">${idxs.length}</span><div class="cat-line"></div></div><div class="products-grid">${cardsHtml}</div></div>`);
+      return;
+    }
     const totalPages = Math.ceil(cat.items.length / PRODUCTS_PER_PAGE);
     let currentPage = categoryPages[cat.id] || 1;
     if(currentPage > totalPages) currentPage = totalPages || 1;
@@ -1736,8 +1757,10 @@ function renderCatalog(){
         ${hasDeliveryNote ? `<span>🗓️ ${escapeHtml(cat.deliveryNote)}</span>` : ''}
       </div>`;
     }
-    mainEl.innerHTML += `<div class="cat-section" id="cat-${cat.id}"><div class="cat-head"><h3>${cat.name}</h3><span class="cat-count-pill">${cat.items.length}</span><div class="cat-line"></div>${(!showAll && totalPages > 1) ? `<span class="cat-pages-pill">${totalPages} pages</span>` : ''}</div>${restrictionBoxHtml}<div class="products-grid">${cardsHtml}</div>${paginationHtml}</div>`;
+    sectionsHtml.push(`<div class="cat-section" id="cat-${cat.id}"><div class="cat-head"><h3>${cat.name}</h3><span class="cat-count-pill">${cat.items.length}</span><div class="cat-line"></div>${(!showAll && totalPages > 1) ? `<span class="cat-pages-pill">${totalPages} pages</span>` : ''}</div>${restrictionBoxHtml}<div class="products-grid">${cardsHtml}</div>${paginationHtml}</div>`);
   });
+
+  mainEl.insertAdjacentHTML('beforeend', sectionsHtml.join(''));
 
   const greetSection = circlesEl.closest('section');
   if(greetSection) greetSection.style.display = isFocused ? 'none' : '';
