@@ -1982,15 +1982,18 @@ function syncCartTotals(){
 }
 
 async function checkFirstOrderEligibility(phone) {
+  // This device already placed an order -> not a first order
+  if(localStorage.getItem('snk_has_ordered') === '1') return false;
   if(!GOOGLE_SCRIPT_URL || GOOGLE_SCRIPT_URL === "YOUR_APPS_SCRIPT_URL_HERE") return true; // can't verify, allow it
   try {
     const res = await fetch(GOOGLE_SCRIPT_URL + '?action=checkFirstOrder&phone=' + encodeURIComponent(phone));
     const text = await res.text();
     const data = JSON.parse(text);
-    return data.isFirstOrder !== false; // default to allowing if unclear
+    // Only give the discount when the server clearly says "first order"
+    return !!(data && data.success !== false && data.isFirstOrder === true);
   } catch(err) {
     console.log('checkFirstOrderEligibility error:', err);
-    return true; // fail open - don't block a real customer over a network hiccup
+    return false; // if we can't verify, no first-order discount
   }
 }
 
@@ -2577,6 +2580,7 @@ async function sendOrder(viaWhatsApp){
   }
   msg += `Delivery Charge (${areaName}): €${deliveryFee.toFixed(2)}\nTotal Amount: €${grandTotal.toFixed(2)}\n(Incl. BTW 9%: €${taxAmount.toFixed(2)})\n\nDelivery to: ${areaName}${deliveryDay ? `\nPreferred Delivery Day: ${deliveryDay}` : ''}\nName: ${name}\nAddress: ${addr}, ${postcode}\nNotes: ${comments}`;
   
+  try { localStorage.setItem('snk_has_ordered', '1'); } catch(e) {}
   let currentCount = parseInt(localStorage.getItem('snk_order_count') || '0');
   if(activeCoupon === "LOYAL4") {
     localStorage.setItem('snk_order_count', '0'); 
