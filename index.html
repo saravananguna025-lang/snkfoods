@@ -164,14 +164,16 @@
   .front-greet-section h4 { font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; color: var(--primary); margin-bottom: 16px; }
   .circle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(85px, 1fr)); gap: 16px; justify-content: center; max-width: 900px; margin: 0 auto; }
   .circle-card { display: flex; flex-direction: column; align-items: center; text-decoration: none; cursor: pointer; transition: transform 0.2s; }
-  .circle-card:hover { transform: translateY(-3px); }
+  @media (hover: hover) and (pointer: fine) { .circle-card:hover { transform: translateY(-3px); } }
+  .circle-card, .catnav a, .menu-cat-link { touch-action: manipulation; -webkit-tap-highlight-color: rgba(11,70,36,0.15); }
   .circle-icon-box { width: 66px; height: 66px; border-radius: 16px; background: #F8FAFC; border: 2px solid var(--accent); display: flex; align-items: center; justify-content: center; font-size: 26px; box-shadow: 0 4px 10px rgba(0,0,0,0.04); overflow: hidden; }
   .circle-title { font-size: 11px; font-weight: 700; color: var(--text-dark); margin-top: 8px; text-align: center; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
-  .catnav { position: sticky; top: 137px; z-index: 1000; background: #fff; border-bottom: 1px solid #E2E8F0; overflow-x: auto; white-space: nowrap; padding: 12px 16px; display: flex; gap: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); scroll-behavior: smooth; }
+  .catnav { position: sticky; top: 137px; z-index: 1000; background: #fff; border-bottom: 1px solid #E2E8F0; overflow-x: auto; white-space: nowrap; padding: 12px 16px; display: flex; gap: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
   .catnav::-webkit-scrollbar { display: none; }
   .catnav a { flex-shrink: 0; background: var(--bg-light); border: 1px solid #E2E8F0; padding: 8px 16px; border-radius: 20px; font-size: 13px; font-weight: 600; color: var(--text-dark); text-decoration: none; transition: all 0.2s; }
-  .catnav a.active, .catnav a:hover { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .catnav a.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  @media (hover: hover) and (pointer: fine) { .catnav a:hover { background: var(--primary); color: #fff; border-color: var(--primary); } }
 
   main { max-width: 1100px; margin: 0 auto; padding: 20px 16px; }
   .cat-section { margin-bottom: 40px; scroll-margin-top: 195px; }
@@ -764,7 +766,7 @@ function flashButton(btn) {
   setTimeout(() => btn.classList.remove('btn-flashing'), 450);
 }
 
-function switchView(viewId, keepFocus) {
+function switchView(viewId, keepFocus, noScroll) {
   if(viewId === 'home' && !keepFocus && focusedCategoryId !== null){
     focusedCategoryId = null;
     renderCatalog();
@@ -778,7 +780,7 @@ function switchView(viewId, keepFocus) {
   if(targetView) targetView.classList.add('active-view');
   if(targetBtn) targetBtn.classList.add('active');
   
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if(!noScroll) window.scrollTo({ top: 0, behavior: 'smooth' });
   
   if(viewId === 'profile') renderProfilePage();
   if(viewId === 'offers') renderOffersPage();
@@ -1016,19 +1018,14 @@ let categoryPages = {};
 
 function goToCategoryPage(catId, page) {
   categoryPages[catId] = page;
+  _categoryJumpUntil = Date.now() + 900;
   renderCatalog();
-  const el = document.getElementById(`cat-${catId}`);
-  if(el) el.scrollIntoView({ behavior: 'smooth' });
+  setActiveCatNav(catId);
+  jumpToCategorySection(catId);
 }
 
 function clearSearchAndGoTo(catId) {
-  const searchBar = document.getElementById('searchBar');
-  if(searchBar && searchBar.value.trim() !== '') {
-    searchBar.value = '';
-    filterProducts();
-  }
-  const el = document.getElementById(`cat-${catId}`);
-  if(el) el.scrollIntoView({ behavior: 'smooth' });
+  openCategoryView(catId);
 }
 
 // ---------- Smart product search ----------
@@ -1448,16 +1445,11 @@ function setupCategoryScrollSpy() {
   categoryScrollObserver = new IntersectionObserver((entries) => {
     entries.forEach(entry => {
       if(entry.isIntersecting) {
-        const catId = entry.target.id.replace('cat-', '');
-        document.querySelectorAll('.catnav a').forEach(a => a.classList.remove('active'));
-        const navLink = document.querySelector(`.catnav a[data-id="${catId}"]`);
-        if(navLink) {
-          navLink.classList.add('active');
-          navLink.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-        }
+        if(Date.now() < _categoryJumpUntil) return;
+        setActiveCatNav(entry.target.id.replace('cat-', ''));
       }
     });
-  }, { rootMargin: '-150px 0px -70% 0px', threshold: 0 });
+  }, { rootMargin: '-200px 0px -65% 0px', threshold: 0 });
 
   sections.forEach(sec => categoryScrollObserver.observe(sec));
 }
@@ -1466,15 +1458,47 @@ function setupCategoryScrollSpy() {
 /* ================= Category drill-down + "Picked For You" mixed feed ================= */
 let focusedCategoryId = null;
 
+// Category click: show the full list and jump straight to that category.
+// Categories below it simply continue as the customer scrolls down.
+let _categoryJumpUntil = 0;
+function getStickyTopOffset() {
+  let h = 0;
+  const header = document.querySelector('header');
+  const searchSec = document.querySelector('#view-home .search-section');
+  const nav = document.getElementById('catnav');
+  if(header) h += header.offsetHeight;
+  if(searchSec && getComputedStyle(searchSec).display !== 'none') h += searchSec.offsetHeight;
+  if(nav && getComputedStyle(nav).display !== 'none') h += nav.offsetHeight;
+  return h + 8;
+}
+function setActiveCatNav(catId) {
+  const nav = document.getElementById('catnav');
+  if(!nav) return;
+  nav.querySelectorAll('a').forEach(a => a.classList.toggle('active', a.getAttribute('data-id') === catId));
+  const link = nav.querySelector(`a[data-id="${catId}"]`);
+  // Scroll only the category strip sideways - never the page itself
+  if(link) nav.scrollLeft = Math.max(0, link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2);
+}
+function jumpToCategorySection(catId) {
+  const el = document.getElementById(`cat-${catId}`);
+  if(!el) return;
+  const y = el.getBoundingClientRect().top + window.scrollY - getStickyTopOffset();
+  window.scrollTo({ top: Math.max(0, y), behavior: 'auto' });
+}
 function openCategoryView(catId){
+  _categoryJumpUntil = Date.now() + 900;
   const sb = document.getElementById('searchBar');
   if(sb && sb.value.trim() !== ''){ sb.value = ''; filterProducts(); }
-  focusedCategoryId = catId;
-  switchView('home', true);
-  renderCatalog();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const homeView = document.getElementById('view-home');
+  const onHome = homeView && homeView.classList.contains('active-view');
+  if(focusedCategoryId !== null) { focusedCategoryId = null; renderCatalog(); }
+  if(!onHome) switchView('home', true, true);
+  setActiveCatNav(catId);
+  jumpToCategorySection(catId);
+  // Correct once more after the layout settles (images, fonts)
+  requestAnimationFrame(() => { jumpToCategorySection(catId); setActiveCatNav(catId); });
+  setTimeout(() => { if(Date.now() < _categoryJumpUntil + 100) jumpToCategorySection(catId); }, 250);
 }
-
 function backToAllCategories(){
   focusedCategoryId = null;
   renderCatalog();
@@ -1685,8 +1709,6 @@ function renderCatalog(){
     if(isFocused ? (cat.id === focusedCategoryId) : (cIdx === 0)) navLink.classList.add('active');
     navLink.onclick = (e) => {
       e.preventDefault();
-      document.querySelectorAll('.catnav a').forEach(a => a.classList.remove('active'));
-      navLink.classList.add('active');
       openCategoryView(cat.id);
     };
     navEl.appendChild(navLink);
@@ -1766,8 +1788,7 @@ function renderCatalog(){
   if(greetSection) greetSection.style.display = isFocused ? 'none' : '';
   navEl.style.display = '';   // category strip stays visible while browsing one category
   if(isFocused){
-    const activeLink = navEl.querySelector(`a[data-id="${focusedCategoryId}"]`);
-    if(activeLink && activeLink.scrollIntoView) activeLink.scrollIntoView({ block:'nearest', inline:'center' });
+    setActiveCatNav(focusedCategoryId);
   }
   refreshMixedFeed(!isFocused && !isSearchActive);
 
