@@ -2744,15 +2744,18 @@ function orderToInvoiceData(order) {
 function buildInvoicePageHtml(inv) {
   const e = escapeHtml;
   const info = SNK_INVOICE_INFO;
-  const rows = inv.lines.map((l, i) => `
-      <tr>
-        <td class="c">${i + 1}</td>
-        <td><b>${e(l.name)}</b></td>
-        <td>${e(l.unit || '')}</td>
-        <td class="c">${l.qty}</td>
-        <td class="r">${l.price !== null ? invFmt(l.price) : '—'}</td>
-        <td class="r">${l.price !== null ? invFmt(l.price * l.qty) : '—'}</td>
-      </tr>`).join('');
+  const ed = 'contenteditable="true" spellcheck="false"';
+  const rowHtml = (l, i) => `
+      <tr class="inv-row">
+        <td class="c rn">${i + 1}</td>
+        <td ${ed} class="ed"><b>${e(l.name)}</b></td>
+        <td ${ed} class="ed">${e(l.unit || '')}</td>
+        <td ${ed} class="c ed q">${l.qty}</td>
+        <td ${ed} class="r ed pr">${l.price !== null ? (Number(l.price) || 0).toFixed(2) : ''}</td>
+        <td class="r am">${l.price !== null ? invFmt(l.price * l.qty) : '—'}</td>
+        <td class="np"><button class="rm" onclick="invRemoveRow(this)" title="Remove">✕</button></td>
+      </tr>`;
+  const rows = inv.lines.map(rowHtml).join('');
   const tax = inv.total * 9 / 109;
   const custLines = [
     `<b>${e(inv.name)}</b>`,
@@ -2761,8 +2764,9 @@ function buildInvoicePageHtml(inv) {
     inv.phone ? '📞 ' + e(inv.phone) : '',
     inv.email ? '✉️ ' + e(inv.email) : ''
   ].filter(Boolean).join('<br>');
+  const known = inv.breakdownKnown !== false;
   return `
-  <div class="inv-page">
+  <div class="inv-page" data-known="${known ? 1 : 0}">
     <div class="inv-head">
       <div>
         <div class="inv-brand">${e(info.name)}</div>
@@ -2772,41 +2776,85 @@ function buildInvoicePageHtml(inv) {
       <div class="inv-meta">
         <div class="inv-doc">FACTUUR / INVOICE</div>
         <table class="inv-kv">
-          <tr><td>Invoice no.</td><td><b>${e(inv.invoiceNo)}</b></td></tr>
-          <tr><td>Date</td><td>${e(inv.date)}</td></tr>
+          <tr><td>Invoice no.</td><td ${ed} class="ed"><b>${e(inv.invoiceNo)}</b></td></tr>
+          <tr><td>Date</td><td ${ed} class="ed">${e(inv.date)}</td></tr>
           ${inv.orderId ? `<tr><td>Order</td><td>${e(inv.orderId)}</td></tr>` : ''}
-          ${inv.deliveryDay && inv.deliveryDay !== 'N/A' ? `<tr><td>Delivery</td><td>${e(inv.deliveryDay)}</td></tr>` : ''}
-          <tr><td>Payment</td><td>Cash / Tikkie</td></tr>
+          ${inv.deliveryDay && inv.deliveryDay !== 'N/A' ? `<tr><td>Delivery</td><td ${ed} class="ed">${e(inv.deliveryDay)}</td></tr>` : ''}
+          <tr><td>Payment</td><td ${ed} class="ed">Cash / Tikkie</td></tr>
         </table>
       </div>
     </div>
     <div class="inv-boxes">
-      <div class="inv-box"><div class="inv-box-h">Bill / Deliver to</div>${custLines}</div>
-      ${inv.notes && inv.notes !== 'None' ? `<div class="inv-box"><div class="inv-box-h">Notes</div>${e(inv.notes)}</div>` : ''}
+      <div class="inv-box"><div class="inv-box-h">Bill / Deliver to</div><div ${ed} class="ed">${custLines}</div></div>
+      <div class="inv-box ${inv.notes && inv.notes !== 'None' ? '' : 'empty-notes'}"><div class="inv-box-h">Notes</div><div ${ed} class="ed notes">${inv.notes && inv.notes !== 'None' ? e(inv.notes) : ''}</div></div>
     </div>
     <table class="inv-items">
-      <thead><tr><th class="c">#</th><th>Product</th><th>Size</th><th class="c">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6" class="c">No items</td></tr>'}</tbody>
+      <thead><tr><th class="c">#</th><th>Product</th><th>Size</th><th class="c">Qty</th><th class="r">Price €</th><th class="r">Amount</th><th class="np"></th></tr></thead>
+      <tbody>${rows}</tbody>
     </table>
+    <div class="np add-row"><button onclick="invAddRow(this)">＋ Add product</button></div>
     <table class="inv-sum">
-      ${inv.breakdownKnown === false ? '' : `
-      <tr><td>Subtotal</td><td class="r">${invFmt(inv.subtotal)}</td></tr>
-      ${inv.discount > 0 ? `<tr class="disc"><td>${e(inv.discountLabel || 'Discount')}</td><td class="r">-${invFmt(inv.discount)}</td></tr>` : ''}
-      <tr><td>Delivery</td><td class="r">${inv.deliveryFee > 0 ? invFmt(inv.deliveryFee) : 'Free'}</td></tr>`}
-      <tr class="tot"><td>Total</td><td class="r">${invFmt(inv.total)}</td></tr>
-      <tr class="tax"><td>Incl. BTW 9%</td><td class="r">${invFmt(tax)}</td></tr>
-      <tr class="tax"><td>Excl. BTW</td><td class="r">${invFmt(inv.total - tax)}</td></tr>
+      <tr class="brk"><td>Subtotal</td><td class="r sub">${invFmt(inv.subtotal)}</td></tr>
+      <tr class="brk disc ${inv.discount > 0 ? '' : 'zero'}"><td ${ed} class="ed">${e(inv.discountLabel || 'Discount')}</td><td class="r"><span class="np-inline">- €</span><span ${ed} class="ed dv">${(inv.discount || 0).toFixed(2)}</span></td></tr>
+      <tr class="brk"><td>Delivery</td><td class="r">€<span ${ed} class="ed dl">${(inv.deliveryFee || 0).toFixed(2)}</span></td></tr>
+      <tr class="tot"><td>Total</td><td class="r tv">${invFmt(inv.total)}</td></tr>
+      <tr class="tax"><td>Incl. BTW 9%</td><td class="r txv">${invFmt(tax)}</td></tr>
+      <tr class="tax"><td>Excl. BTW</td><td class="r exv">${invFmt(inv.total - tax)}</td></tr>
     </table>
     ${inv.pricesEstimated ? `<div class="inv-note">* Line prices taken from current price list; totals are as charged.</div>` : ''}
-    <div class="inv-foot">Thank you for shopping with SNK Foods! · Bedankt voor uw bestelling!</div>
+    <div class="inv-foot" ${ed}>Thank you for shopping with SNK Foods! · Bedankt voor uw bestelling!</div>
   </div>`;
 }
+
+// Runs inside the invoice window: live editing + recalculation
+const INVOICE_EDITOR_JS = `
+function num(t){ t=String(t||'').replace(/[€\\s]/g,'').replace(/^-/,''); if(/^\\d+,\\d{1,2}$/.test(t)) t=t.replace(',','.'); t=t.replace(/[^0-9.]/g,''); var n=parseFloat(t); return isFinite(n)?n:0; }
+function fmt(n){ return '€'+(Number(n)||0).toFixed(2); }
+function recalc(page){
+  page.setAttribute('data-known','1');
+  var sub=0;
+  page.querySelectorAll('.inv-row').forEach(function(r,i){
+    r.querySelector('.rn').textContent=i+1;
+    var q=num(r.querySelector('.q').textContent), p=num(r.querySelector('.pr').textContent);
+    var a=q*p; sub+=a; r.querySelector('.am').textContent=fmt(a);
+  });
+  var d=num(page.querySelector('.dv').textContent), dl=num(page.querySelector('.dl').textContent);
+  var tot=Math.max(0,sub-d)+dl, tax=tot*9/109;
+  page.querySelector('.sub').textContent=fmt(sub);
+  page.querySelector('.disc').classList.toggle('zero', d<=0);
+  page.querySelector('.tv').textContent=fmt(tot);
+  page.querySelector('.txv').textContent=fmt(tax);
+  page.querySelector('.exv').textContent=fmt(tot-tax);
+  var note=page.querySelector('.inv-note'); if(note) note.remove();
+}
+document.addEventListener('input', function(ev){
+  var page=ev.target.closest && ev.target.closest('.inv-page'); if(!page) return;
+  if(ev.target.closest('.notes')) page.querySelector('.notes').closest('.inv-box').classList.toggle('empty-notes', !ev.target.closest('.notes').textContent.trim());
+  if(ev.target.closest('.q,.pr,.dv,.dl')) recalc(page);
+});
+document.addEventListener('keydown', function(ev){
+  if(ev.key==='Enter' && ev.target.closest && ev.target.closest('.q,.pr,.dv,.dl,.inv-row td')){ ev.preventDefault(); ev.target.blur(); }
+});
+document.addEventListener('focusout', function(ev){
+  var t=ev.target; if(!t.closest) return;
+  if(t.closest('.pr,.dv,.dl')) t.textContent=num(t.textContent).toFixed(2);
+  else if(t.closest('.q')) t.textContent=String(num(t.textContent)||0);
+});
+function invRemoveRow(btn){ var page=btn.closest('.inv-page'); btn.closest('tr').remove(); recalc(page); }
+function invAddRow(btn){
+  var page=btn.closest('.inv-page'); var tb=page.querySelector('.inv-items tbody');
+  var tr=document.createElement('tr'); tr.className='inv-row';
+  tr.innerHTML='<td class="c rn"></td><td contenteditable="true" class="ed"><b>New product</b></td><td contenteditable="true" class="ed">1 pc</td><td contenteditable="true" class="c ed q">1</td><td contenteditable="true" class="r ed pr">0.00</td><td class="r am">€0.00</td><td class="np"><button class="rm" onclick="invRemoveRow(this)">✕</button></td>';
+  tb.appendChild(tr); recalc(page);
+  var c=tr.children[1]; c.focus(); var rg=document.createRange(); rg.selectNodeContents(c); var sl=getSelection(); sl.removeAllRanges(); sl.addRange(rg);
+}
+`;
 
 const INVOICE_PRINT_CSS = `
   @page { size: A4; margin: 12mm; }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12px; }
-  .inv-page { page-break-after: always; break-after: page; padding: 4px 2px; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12px; background: #E9EEEB; }
+  .inv-page { background: #fff; max-width: 820px; margin: 16px auto; padding: 28px 30px; box-shadow: 0 2px 12px rgba(0,0,0,.08); border-radius: 6px; page-break-after: always; break-after: page; }
   .inv-page:last-child { page-break-after: auto; break-after: auto; }
   .inv-head { display: flex; justify-content: space-between; gap: 20px; border-bottom: 3px solid #0B4624; padding-bottom: 12px; margin-bottom: 14px; }
   .inv-brand { font-size: 26px; font-weight: 800; color: #0B4624; }
@@ -2819,46 +2867,55 @@ const INVOICE_PRINT_CSS = `
   .inv-boxes { display: flex; gap: 12px; margin-bottom: 14px; }
   .inv-box { flex: 1; background: #F6F8F7; border: 1px solid #DDE3E0; border-radius: 6px; padding: 10px 12px; line-height: 1.55; font-size: 12px; }
   .inv-box-h { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #0B4624; letter-spacing: .5px; margin-bottom: 4px; }
-  .inv-items { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+  .notes { min-height: 18px; }
+  .inv-items { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
   .inv-items th { background: #0B4624; color: #fff; padding: 7px 8px; font-size: 11px; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .inv-items td { padding: 6px 8px; border-bottom: 1px solid #E3E3E3; font-size: 11.5px; vertical-align: top; }
   .inv-items tr { page-break-inside: avoid; }
   .c { text-align: center; } .r { text-align: right; white-space: nowrap; }
-  .inv-sum { margin-left: auto; width: 270px; border-collapse: collapse; font-size: 12.5px; page-break-inside: avoid; }
+  .inv-sum { margin: 10px 0 0 auto; width: 280px; border-collapse: collapse; font-size: 12.5px; page-break-inside: avoid; }
   .inv-sum td { padding: 5px 0; border-bottom: 1px dashed #DDD; }
   .inv-sum tr.disc td { color: #15803D; font-weight: 700; }
   .inv-sum tr.tot td { font-size: 17px; font-weight: 800; color: #0B4624; border-top: 2px solid #0B4624; border-bottom: none; padding-top: 8px; }
   .inv-sum tr.tax td { font-size: 11px; color: #666; border-bottom: none; padding: 2px 0; }
+  .inv-page[data-known="0"] .brk { display: none; }
   .inv-note { font-size: 10px; color: #777; margin-top: 8px; text-align: right; }
   .inv-foot { text-align: center; margin-top: 30px; font-size: 11px; color: #555; border-top: 1px dashed #CCC; padding-top: 10px; }
-  .no-print-bar { position: sticky; top: 0; background: #0B4624; color: #fff; padding: 10px 14px; display: flex; gap: 10px; align-items: center; justify-content: space-between; font-size: 14px; }
-  .no-print-bar button { background: #F5B400; color: #0B4624; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 800; font-size: 14px; cursor: pointer; }
-  @media print { .no-print-bar { display: none; } }
+  .ed { outline: none; border-radius: 3px; transition: background .15s; }
+  .ed:hover { background: #FFF7D6; box-shadow: 0 0 0 1px #F5B400 inset; }
+  .ed:focus { background: #FFF2B8; box-shadow: 0 0 0 2px #F5B400 inset; }
+  .np { width: 26px; text-align: center; }
+  .rm { background: none; border: none; color: #C62828; font-size: 14px; cursor: pointer; padding: 0 4px; }
+  .add-row { width: auto; text-align: left; }
+  .add-row button { background: #EAF4EE; color: #0B4624; border: 1px dashed #0B4624; padding: 7px 14px; border-radius: 6px; font-weight: 700; font-size: 12px; cursor: pointer; }
+  .np-inline { }
+  .no-print-bar { position: sticky; top: 0; z-index: 5; background: #0B4624; color: #fff; padding: 10px 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; font-size: 14px; flex-wrap: wrap; }
+  .no-print-bar small { opacity: .85; font-size: 12px; }
+  .no-print-bar button { background: #F5B400; color: #0B4624; border: none; padding: 10px 20px; border-radius: 8px; font-weight: 800; font-size: 14px; cursor: pointer; }
+  @media print {
+    body { background: #fff; }
+    .no-print-bar, .np, .add-row { display: none !important; }
+    .inv-page { margin: 0; padding: 4px 2px; box-shadow: none; border-radius: 0; max-width: none; }
+    .ed:hover, .ed:focus { background: none; box-shadow: none; }
+    .inv-sum tr.disc.zero, .inv-box.empty-notes { display: none; }
+  }
 `;
 
-// Opens a clean printable page (works for 1 or many invoices; each on its own A4 page)
+// Opens the invoice editor: click any text to change it, then Print / Save PDF (each invoice on its own A4 page)
 function openInvoicePrint(invoices) {
   if(!invoices || !invoices.length) { alert('No invoices to print.'); return; }
   const title = invoices.length === 1 ? `Invoice ${invoices[0].invoiceNo}` : `${invoices.length} invoices`;
   const docHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${INVOICE_PRINT_CSS}</style></head><body>
-    <div class="no-print-bar"><span>🧾 ${escapeHtml(title)}</span><button onclick="window.print()">🖨️ Print / Save PDF</button></div>
+    <div class="no-print-bar"><span>🧾 ${escapeHtml(title)} <small>· ✏️ Click any text, qty or price to edit — totals update automatically</small></span><button onclick="window.print()">🖨️ Print / Save PDF</button></div>
     ${invoices.map(buildInvoicePageHtml).join('')}
-    <script>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 350); });<\/script>
+    <script>${INVOICE_EDITOR_JS}<\/script>
   </body></html>`;
   const w = window.open('', '_blank');
   if(w && w.document) {
     w.document.open(); w.document.write(docHtml); w.document.close();
     return;
   }
-  // Popup blocked -> print through a hidden frame
-  let fr = document.getElementById('invoicePrintFrame');
-  if(fr) fr.remove();
-  fr = document.createElement('iframe');
-  fr.id = 'invoicePrintFrame';
-  fr.style.cssText = 'position:fixed; right:0; bottom:0; width:0; height:0; border:0;';
-  document.body.appendChild(fr);
-  fr.contentDocument.open(); fr.contentDocument.write(docHtml.replace(/<script>[\s\S]*?<\/script>/, '')); fr.contentDocument.close();
-  setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); }, 400);
+  alert('Please allow pop-ups for snkfood.nl to open the invoice editor.');
 }
 
 // One click from the Recent Orders list / order details
