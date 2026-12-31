@@ -939,6 +939,8 @@ function openOrderDetailModal(order, opts) {
   const extraEl = document.getElementById('odExtraInfo');
   let extraHtml = opts.extraHtml || '';
   if(order.phone) extraHtml += `<div style="font-size:12px; color:var(--text-light); margin-top:4px;">📞 ${escapeHtml(order.phone)}</div>`;
+  window._odCurrentOrder = order;
+  extraHtml += `<button onclick="openInvoicePrint([orderToInvoiceData(window._odCurrentOrder)])" style="margin-top:14px; width:100%; background:var(--primary); color:#fff; border:none; padding:12px; border-radius:10px; font-weight:800; font-size:14px; cursor:pointer;">🖨️ Print / Download Invoice</button>`;
   extraEl.innerHTML = extraHtml;
 
   document.getElementById('orderDetailModal').classList.add('show');
@@ -2576,8 +2578,8 @@ async function sendOrder(viaWhatsApp){
       postcode: postcode,
       location: areaName,
       deliveryDay: deliveryDay || "N/A",
-      items: items.map(it => `${it.name} (${it.unit}) x${it.qty}`).join(', '),
-      itemsDetailed: items.map(it => ({ name: it.name, unit: it.unit, qty: it.qty })),
+      items: items.map(it => `${it.name} (${it.unit}) x${it.qty} @ €${Number(it.price).toFixed(2)}`).join(', '),
+      itemsDetailed: items.map(it => ({ name: it.name, unit: it.unit, qty: it.qty, price: Number(it.price) })),
       subtotal: `€${subTotal.toFixed(2)}`,
       discount: `€${discountAmount.toFixed(2)}`,
       tax: `€${taxAmount.toFixed(2)}`,
@@ -2642,117 +2644,290 @@ function closeOrderConfirm() {
   switchView('home');
 }
 
+// ================= INVOICES =================
+// Business details printed on every invoice. Fill in KvK / BTW numbers once you have them.
+const SNK_INVOICE_INFO = {
+  name: 'SNK Foods',
+  tagline: 'Premium Indian Grocery Essentials',
+  address: 'Miquelstraat 101, 2522 KM Den Haag',
+  phone: '+31 6 85259659',
+  email: 'info@snkfood.nl',
+  website: 'snkfood.nl',
+  kvk: '',   // e.g. '12345678'
+  btw: ''    // e.g. 'NL001234567B01'
+};
+
+function invMoney(v) {
+  if(v === null || v === undefined || v === '') return null;
+  if(typeof v === 'number') return isFinite(v) ? v : null;
+  let t = String(v).replace(/[€\s]/g, '');
+  if(/^-?\d+,\d{1,2}$/.test(t)) t = t.replace(',', '.');
+  t = t.replace(/[^0-9.\-]/g, '');
+  const n = parseFloat(t);
+  return isFinite(n) ? n : null;
+}
+function invFmt(n) { return '€' + (Number(n) || 0).toFixed(2); }
+
+// "Drumstick (250g(2-3 sticks)) x2 @ €1.99" -> {name, unit, qty, price}
+function parseInvoiceLine(line) {
+  let str = String(line || '').trim();
+  let price = null, qty = 1;
+  const pm = str.match(/\s*@\s*€?\s*([0-9]+(?:[.,][0-9]+)?)\s*$/);
+  if(pm) { price = invMoney(pm[1]); str = str.slice(0, pm.index).trim(); }
+  const qm = str.match(/\s*x\s*(\d+)\s*$/i);
+  if(qm) { qty = parseInt(qm[1]) || 1; str = str.slice(0, qm.index).trim(); }
+  let name = str, unit = '';
+  if(str.endsWith(')')) {
+    let depth = 0;
+    for(let i = str.length - 1; i >= 0; i--) {
+      if(str[i] === ')') depth++;
+      else if(str[i] === '(') { depth--; if(depth === 0) { unit = str.slice(i + 1, -1).trim(); name = str.slice(0, i).trim(); break; } }
+    }
+  }
+  return { name, unit, qty, price };
+}
+
+// Old orders have no saved price -> look up today's price in the catalog
+function lookupCatalogPrice(name, unit) {
+  const n = String(name || '').trim().toLowerCase(), u = String(unit || '').trim().toLowerCase();
+  for(const cat of (catalog || [])) {
+    for(const item of (cat.items || [])) {
+      if(String(item[0] || '').trim().toLowerCase() !== n) continue;
+      const vars = parseVariants(item[1], item[2]);
+      const v = vars.find(x => String(x.unit).trim().toLowerCase() === u) || (vars.length === 1 ? vars[0] : null);
+      if(v) {
+        const disc = parseFloat(item[9]) || 0;
+        return disc > 0 ? Math.round(v.price * (100 - disc)) / 100 : v.price;
+      }
+    }
+  }
+  return null;
+}
+
+function formatInvoiceDate(d) {
+  if(!d) return new Date().toLocaleDateString('nl-NL');
+  if(/^\d{1,2}-\d{1,2}-\d{4}$/.test(String(d))) return String(d);
+  const dt = new Date(d);
+  return isNaN(dt) ? String(d) : dt.toLocaleDateString('nl-NL');
+}
+
+// Saved order (from Google Sheet) -> invoice data. Totals come from what the customer was charged.
+function orderToInvoiceData(order) {
+  const lines = parseOrderItemsString(order.items).map(parseInvoiceLine).map(l => {
+    if(l.price === null) { l.price = lookupCatalogPrice(l.name, l.unit); l.priceFromCatalog = l.price !== null; }
+    return l;
+  });
+  const linesSum = lines.reduce((t, l) => t + (l.price !== null ? l.price * l.qty : 0), 0);
+  const savedSub = invMoney(order.subtotal);
+  const breakdownKnown = savedSub !== null; // older sheet rows / old script: only the total is known
+  const subtotal = breakdownKnown ? savedSub : linesSum;
+  const discount = invMoney(order.discount) || 0;
+  const deliveryFee = invMoney(order.deliveryFee) || 0;
+  const total = invMoney(order.total) ?? Math.max(0, subtotal - discount) + deliveryFee;
+  return {
+    invoiceNo: String(order.orderId || '').replace(/^ORD-/, 'SNK-') || ('SNK-' + Date.now()),
+    orderId: order.orderId || '',
+    date: formatInvoiceDate(order.date),
+    name: order.name || 'Valued Customer',
+    phone: order.phone ? (/^[1-9]\d{8}$/.test(String(order.phone)) ? '0' + order.phone : String(order.phone)) : '',
+    email: order.email || '',
+    address: order.address || '',
+    postcode: order.postcode || '',
+    location: order.location || '',
+    deliveryDay: order.deliveryDay || '',
+    notes: order.notes || '',
+    lines, subtotal, discount, discountLabel: discount > 0 ? 'Discount' : '', deliveryFee, total, breakdownKnown,
+    pricesEstimated: lines.some(l => l.priceFromCatalog) || lines.some(l => l.price === null)
+  };
+}
+
+function buildInvoicePageHtml(inv) {
+  const e = escapeHtml;
+  const info = SNK_INVOICE_INFO;
+  const rows = inv.lines.map((l, i) => `
+      <tr>
+        <td class="c">${i + 1}</td>
+        <td><b>${e(l.name)}</b></td>
+        <td>${e(l.unit || '')}</td>
+        <td class="c">${l.qty}</td>
+        <td class="r">${l.price !== null ? invFmt(l.price) : '—'}</td>
+        <td class="r">${l.price !== null ? invFmt(l.price * l.qty) : '—'}</td>
+      </tr>`).join('');
+  const tax = inv.total * 9 / 109;
+  const custLines = [
+    `<b>${e(inv.name)}</b>`,
+    inv.address ? e(inv.address) : '',
+    [inv.postcode, inv.location].filter(Boolean).map(e).join(' '),
+    inv.phone ? '📞 ' + e(inv.phone) : '',
+    inv.email ? '✉️ ' + e(inv.email) : ''
+  ].filter(Boolean).join('<br>');
+  return `
+  <div class="inv-page">
+    <div class="inv-head">
+      <div>
+        <div class="inv-brand">${e(info.name)}</div>
+        <div class="inv-small">${e(info.tagline)}<br>${e(info.address)}<br>${e(info.phone)} · ${e(info.email)} · ${e(info.website)}
+        ${info.kvk ? `<br>KvK: ${e(info.kvk)}` : ''}${info.btw ? ` · BTW: ${e(info.btw)}` : ''}</div>
+      </div>
+      <div class="inv-meta">
+        <div class="inv-doc">FACTUUR / INVOICE</div>
+        <table class="inv-kv">
+          <tr><td>Invoice no.</td><td><b>${e(inv.invoiceNo)}</b></td></tr>
+          <tr><td>Date</td><td>${e(inv.date)}</td></tr>
+          ${inv.orderId ? `<tr><td>Order</td><td>${e(inv.orderId)}</td></tr>` : ''}
+          ${inv.deliveryDay && inv.deliveryDay !== 'N/A' ? `<tr><td>Delivery</td><td>${e(inv.deliveryDay)}</td></tr>` : ''}
+          <tr><td>Payment</td><td>Cash / Tikkie</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="inv-boxes">
+      <div class="inv-box"><div class="inv-box-h">Bill / Deliver to</div>${custLines}</div>
+      ${inv.notes && inv.notes !== 'None' ? `<div class="inv-box"><div class="inv-box-h">Notes</div>${e(inv.notes)}</div>` : ''}
+    </div>
+    <table class="inv-items">
+      <thead><tr><th class="c">#</th><th>Product</th><th>Size</th><th class="c">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="c">No items</td></tr>'}</tbody>
+    </table>
+    <table class="inv-sum">
+      ${inv.breakdownKnown === false ? '' : `
+      <tr><td>Subtotal</td><td class="r">${invFmt(inv.subtotal)}</td></tr>
+      ${inv.discount > 0 ? `<tr class="disc"><td>${e(inv.discountLabel || 'Discount')}</td><td class="r">-${invFmt(inv.discount)}</td></tr>` : ''}
+      <tr><td>Delivery</td><td class="r">${inv.deliveryFee > 0 ? invFmt(inv.deliveryFee) : 'Free'}</td></tr>`}
+      <tr class="tot"><td>Total</td><td class="r">${invFmt(inv.total)}</td></tr>
+      <tr class="tax"><td>Incl. BTW 9%</td><td class="r">${invFmt(tax)}</td></tr>
+      <tr class="tax"><td>Excl. BTW</td><td class="r">${invFmt(inv.total - tax)}</td></tr>
+    </table>
+    ${inv.pricesEstimated ? `<div class="inv-note">* Line prices taken from current price list; totals are as charged.</div>` : ''}
+    <div class="inv-foot">Thank you for shopping with SNK Foods! · Bedankt voor uw bestelling!</div>
+  </div>`;
+}
+
+const INVOICE_PRINT_CSS = `
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12px; }
+  .inv-page { page-break-after: always; break-after: page; padding: 4px 2px; }
+  .inv-page:last-child { page-break-after: auto; break-after: auto; }
+  .inv-head { display: flex; justify-content: space-between; gap: 20px; border-bottom: 3px solid #0B4624; padding-bottom: 12px; margin-bottom: 14px; }
+  .inv-brand { font-size: 26px; font-weight: 800; color: #0B4624; }
+  .inv-small { font-size: 11px; color: #444; line-height: 1.5; margin-top: 4px; }
+  .inv-meta { text-align: right; }
+  .inv-doc { font-size: 15px; font-weight: 800; color: #0B4624; margin-bottom: 6px; letter-spacing: .5px; }
+  .inv-kv { margin-left: auto; border-collapse: collapse; font-size: 11px; }
+  .inv-kv td { padding: 2px 0 2px 12px; text-align: right; }
+  .inv-kv td:first-child { color: #666; }
+  .inv-boxes { display: flex; gap: 12px; margin-bottom: 14px; }
+  .inv-box { flex: 1; background: #F6F8F7; border: 1px solid #DDE3E0; border-radius: 6px; padding: 10px 12px; line-height: 1.55; font-size: 12px; }
+  .inv-box-h { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #0B4624; letter-spacing: .5px; margin-bottom: 4px; }
+  .inv-items { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+  .inv-items th { background: #0B4624; color: #fff; padding: 7px 8px; font-size: 11px; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .inv-items td { padding: 6px 8px; border-bottom: 1px solid #E3E3E3; font-size: 11.5px; vertical-align: top; }
+  .inv-items tr { page-break-inside: avoid; }
+  .c { text-align: center; } .r { text-align: right; white-space: nowrap; }
+  .inv-sum { margin-left: auto; width: 270px; border-collapse: collapse; font-size: 12.5px; page-break-inside: avoid; }
+  .inv-sum td { padding: 5px 0; border-bottom: 1px dashed #DDD; }
+  .inv-sum tr.disc td { color: #15803D; font-weight: 700; }
+  .inv-sum tr.tot td { font-size: 17px; font-weight: 800; color: #0B4624; border-top: 2px solid #0B4624; border-bottom: none; padding-top: 8px; }
+  .inv-sum tr.tax td { font-size: 11px; color: #666; border-bottom: none; padding: 2px 0; }
+  .inv-note { font-size: 10px; color: #777; margin-top: 8px; text-align: right; }
+  .inv-foot { text-align: center; margin-top: 30px; font-size: 11px; color: #555; border-top: 1px dashed #CCC; padding-top: 10px; }
+  .no-print-bar { position: sticky; top: 0; background: #0B4624; color: #fff; padding: 10px 14px; display: flex; gap: 10px; align-items: center; justify-content: space-between; font-size: 14px; }
+  .no-print-bar button { background: #F5B400; color: #0B4624; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 800; font-size: 14px; cursor: pointer; }
+  @media print { .no-print-bar { display: none; } }
+`;
+
+// Opens a clean printable page (works for 1 or many invoices; each on its own A4 page)
+function openInvoicePrint(invoices) {
+  if(!invoices || !invoices.length) { alert('No invoices to print.'); return; }
+  const title = invoices.length === 1 ? `Invoice ${invoices[0].invoiceNo}` : `${invoices.length} invoices`;
+  const docHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${INVOICE_PRINT_CSS}</style></head><body>
+    <div class="no-print-bar"><span>🧾 ${escapeHtml(title)}</span><button onclick="window.print()">🖨️ Print / Save PDF</button></div>
+    ${invoices.map(buildInvoicePageHtml).join('')}
+    <script>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 350); });<\/script>
+  </body></html>`;
+  const w = window.open('', '_blank');
+  if(w && w.document) {
+    w.document.open(); w.document.write(docHtml); w.document.close();
+    return;
+  }
+  // Popup blocked -> print through a hidden frame
+  let fr = document.getElementById('invoicePrintFrame');
+  if(fr) fr.remove();
+  fr = document.createElement('iframe');
+  fr.id = 'invoicePrintFrame';
+  fr.style.cssText = 'position:fixed; right:0; bottom:0; width:0; height:0; border:0;';
+  document.body.appendChild(fr);
+  fr.contentDocument.open(); fr.contentDocument.write(docHtml.replace(/<script>[\s\S]*?<\/script>/, '')); fr.contentDocument.close();
+  setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); }, 400);
+}
+
+// One click from the Recent Orders list / order details
+function printOrderInvoice(orderId) {
+  const order = (cachedOrders || []).find(o => String(o.orderId) === String(orderId));
+  if(!order) { alert('Order not found. Press 🔄 Refresh and try again.'); return; }
+  openInvoicePrint([orderToInvoiceData(order)]);
+}
+function printOrdersByStatus(statuses) {
+  const list = (cachedOrders || []).filter(o => statuses.includes(o.status || 'Pending'));
+  if(!list.length) { alert(`No ${statuses.join(' / ')} orders right now.`); return; }
+  if(!confirm(`Print ${list.length} invoice(s) for ${statuses.join(' / ')} orders?`)) return;
+  openInvoicePrint(list.slice().reverse().map(orderToInvoiceData));
+}
+
 function printCurrentBasketInvoice() {
   const items = Object.values(cart);
   const areaIdx = document.getElementById('area').value;
   if(!areaIdx) { alert("Please select a location in the basket first!"); return; }
   if(items.length === 0) { alert("Basket is empty!"); return; }
-  
   const locObj = locations[parseInt(areaIdx)];
-  const areaName = locObj ? locObj.name : "Leiden";
-  const deliveryFee = locObj ? locObj.fee : 0;
-  
-  const name = document.getElementById('cname').value.trim() || "Valued Customer";
-  const addr = document.getElementById('caddr').value.trim() || "Not Specified";
-  const comments = document.getElementById('ccomments').value.trim() || "None";
-  
-  let subTotal = 0;
-  let tableRows = items.map((it, idx) => {
-    subTotal += it.qty * it.price;
-    return `<tr><td>${idx + 1}</td><td><b>${it.name}</b></td><td>${it.unit}</td><td>${it.qty}</td><td>€${it.price.toFixed(2)}</td><td>€${(it.qty * it.price).toFixed(2)}</td></tr>`;
-  }).join('');
-  
-  triggerA4PrintHTML(name, addr, areaName, comments, tableRows, subTotal, deliveryFee);
+  let deliveryFee = locObj ? locObj.fee : 0;
+  let subtotal = items.reduce((t, it) => t + it.qty * it.price, 0);
+  let discount = 0, discountLabel = '';
+  if(activeCoupon) { discount = subtotal * (parseFloat(storeDatabase.settings.loyaltyDiscount || 10) / 100); discountLabel = activeCoupon; }
+  else if(isFirstOrderCustomer) { discount = subtotal * (AUTO_FIRST_ORDER_DISCOUNT_PERCENT / 100); discountLabel = `First Order ${AUTO_FIRST_ORDER_DISCOUNT_PERCENT}% Off`; }
+  const thr = parseFloat(storeDatabase.settings.freeDeliveryThreshold || 0);
+  if(thr > 0 && subtotal >= thr) deliveryFee = 0;
+  const v = id => (document.getElementById(id) || {}).value || '';
+  openInvoicePrint([{
+    invoiceNo: 'SNK-' + Date.now(), orderId: '', date: formatInvoiceDate(),
+    name: v('cname').trim() || 'Valued Customer', phone: v('cphone').trim(), email: v('cemail').trim(),
+    address: v('caddr').trim(), postcode: v('cpostcode').trim(), location: locObj ? locObj.name : '',
+    notes: v('ccomments').trim(),
+    lines: items.map(it => ({ name: it.name, unit: it.unit, qty: it.qty, price: it.price })),
+    subtotal, discount, discountLabel, deliveryFee, total: Math.max(0, subtotal - discount) + deliveryFee
+  }]);
 }
 
+// Paste a WhatsApp order message -> invoice (uses the discount written IN the message)
 function printFromPastedWhatsAppText() {
   const text = document.getElementById('adminPasteText').value;
   if(!text.trim()) { alert("Please paste the WhatsApp text first!"); return; }
-  
-  let name = text.match(/Name:\s*(.*)/)?.[1] || "Valued Customer";
-  let address = text.match(/Address:\s*(.*)/)?.[1] || "Not Specified";
-  let region = text.match(/Delivery to:\s*(.*)/)?.[1] || "Not Specified";
-  let notes = text.match(/Notes:\s*(.*)/)?.[1] || "None";
-  
-  let itemsHtml = "";
-  let lines = text.split('\n');
-  let itemIdx = 1;
-  
-  lines.forEach(line => {
-    let match = line.match(/^\d+\.\s+(.*?)\s+\((.*?)\)\s+x(\d+)\s+-\s+€(.*)/);
-    if(match) {
-      let pName = match[1];
-      let pUnit = match[2];
-      let pQty = match[3];
-      let pAmount = match[4];
-      let pRate = parseFloat(pAmount) / parseInt(pQty);
-      itemsHtml += `<tr><td>${itemIdx++}</td><td><b>${pName}</b></td><td>${pUnit}</td><td>${pQty}</td><td>€${pRate.toFixed(2)}</td><td>€${pAmount}</td></tr>`;
+  const grab = re => (text.match(re) || [])[1] ? text.match(re)[1].trim() : '';
+  const lines = [];
+  text.split('\n').forEach(line => {
+    const m = line.trim().match(/^\d+\.\s+(.*?)\s+x(\d+)\s+-\s+€\s*([0-9.,]+)/);
+    if(m) {
+      const l = parseInvoiceLine(m[1] + ' x' + m[2]);
+      const amount = invMoney(m[3]) || 0;
+      l.price = l.qty ? amount / l.qty : amount;
+      lines.push(l);
     }
   });
-  
-  let subTotalStr = text.match(/Subtotal:\s*€\s*([0-9.]+)/)?.[1] || "0.00";
-  let deliveryFeeStr = text.match(/Delivery Charge.*:\s*€\s*([0-9.]+)/)?.[1] || "0.00";
-  
-  if(!itemsHtml) {
-    itemsHtml = `<tr><td colspan="6" style="white-space:pre-wrap; text-align:left; padding:15px;">${text}</td></tr>`;
-  }
-  
-  triggerA4PrintHTML(name, address, region, notes, itemsHtml, parseFloat(subTotalStr), parseFloat(deliveryFeeStr));
-}
-
-function triggerA4PrintHTML(name, addr, area, comments, tableRows, subTotal, deliveryFee) {
-  let discountAmount = 0;
-  let discountLabel = "";
-  if(activeCoupon) {
-    const loyaltyDiscountPercent = parseFloat(storeDatabase.settings.loyaltyDiscount || 10) / 100;
-    discountAmount = subTotal * loyaltyDiscountPercent;
-    discountLabel = activeCoupon;
-  } else if(isFirstOrderCustomer) {
-    discountAmount = subTotal * (AUTO_FIRST_ORDER_DISCOUNT_PERCENT / 100);
-    discountLabel = "First Order " + AUTO_FIRST_ORDER_DISCOUNT_PERCENT + "% Off";
-  }
-  let finalSub = Math.max(0, subTotal - discountAmount);
-  let grandTotal = finalSub + deliveryFee;
-  let taxAmount = grandTotal * 9 / 109;
-  let today = new Date().toLocaleDateString('nl-NL');
-
-  document.getElementById('a4InvoicePrintout').innerHTML = `
-    <div class="inv-header">
-      <div>
-        <div class="inv-title">SNK FOODS</div>
-        <p>Premium Indian Grocery Essentials</p>
-        <p>Netherlands | +31 6 85259659</p>
-      </div>
-      <div class="inv-meta">
-        <p><b>RETAIL INVOICE CHIT</b></p>
-        <p>Date: ${today}</p>
-        <p>Payment Mode: Cash / Tikkie</p>
-      </div>
-    </div>
-    <div class="inv-bill-split">
-      <div class="inv-bill-to">
-        <h5>Delivery & Customer Details</h5>
-        <p><b>Customer Name:</b> ${name}</p>
-        <p><b>Address:</b> ${addr}</p>
-        <p><b>Region/City:</b> ${area}</p>
-        <p><b>Special Notes:</b> ${comments}</p>
-      </div>
-    </div>
-    <table class="inv-table">
-      <thead><tr><th>#</th><th>Product Description</th><th>Unit Size</th><th>Qty</th><th>Rate</th><th>Gross Amount</th></tr></thead>
-      <tbody>${tableRows}</tbody>
-    </table>
-    <div class="inv-summary">
-      <div class="inv-sum-row"><span>Subtotal Goods:</span><span>€${subTotal.toFixed(2)}</span></div>
-      ${discountLabel ? `<div class="inv-sum-row" style="color:green; font-weight:bold;"><span>Discount (${discountLabel}):</span><span>-€${discountAmount.toFixed(2)}</span></div>` : ''}
-      <div class="inv-sum-row"><span>Delivery Service Charge:</span><span>€${deliveryFee.toFixed(2)}</span></div>
-      <div class="inv-total-row"><span>Total Payable:</span><span>€${grandTotal.toFixed(2)}</span></div>
-      <div class="inv-sum-row" style="font-size:12px; color:#666;"><span>Incl. BTW 9,00%:</span><span>€${taxAmount.toFixed(2)}</span></div>
-      <div class="inv-sum-row" style="font-size:12px; color:#666;"><span>Ex. BTW:</span><span>€${(grandTotal - taxAmount).toFixed(2)}</span></div>
-    </div>
-    <div class="inv-footer"><p>Thank you for shopping with SNK Foods!</p></div>
-  `;
-  window.print();
+  if(!lines.length) { alert("Couldn't find any items in the pasted text. Copy the full WhatsApp order message."); return; }
+  const subtotal = invMoney(grab(/Subtotal:\s*€?\s*([0-9.,]+)/i)) ?? lines.reduce((t, l) => t + l.price * l.qty, 0);
+  const promo = text.match(/Promo Applied:\s*(.*?)\s*\(\s*-\s*€\s*([0-9.,]+)\s*\)/i);
+  const discount = promo ? (invMoney(promo[2]) || 0) : 0;
+  const deliveryFee = invMoney(grab(/(?:Delivery Charge|Delivery Fee|Bezorgkosten)[^:\n]*:\s*€?\s*([0-9.,]+)/i)) || 0;
+  const total = invMoney(grab(/(?:^|\n)\s*(?:Grand Total|Total Amount|Total Payable|Totaal|Total)\s*:\s*€?\s*([0-9.,]+)/i)) ?? Math.max(0, subtotal - discount) + deliveryFee;
+  const orderId = grab(/(ORD-\d+)/);
+  openInvoicePrint([{
+    invoiceNo: orderId ? orderId.replace(/^ORD-/, 'SNK-') : 'SNK-' + Date.now(), orderId,
+    date: formatInvoiceDate(), name: grab(/Name:\s*(.*)/) || 'Valued Customer',
+    phone: grab(/Phone:\s*([+0-9][0-9 -]{5,})/), email: grab(/Email:\s*(\S+@\S+)/),
+    address: grab(/Address:\s*(.*)/), postcode: grab(/Postcode:\s*(.*)/), location: grab(/Delivery to:\s*(.*)/),
+    deliveryDay: grab(/Delivery Day:\s*(.*)/), notes: grab(/Notes:\s*(.*)/),
+    lines, subtotal, discount, discountLabel: promo ? promo[1] : '', deliveryFee, total
+  }]);
 }
 
 let footerTapCount = 0;
@@ -2989,6 +3164,7 @@ function renderOrdersListHtml() {
         ${o.phone ? `<button onclick="notifyCustomer('${(o.orderId||'').replace(/'/g,"\\'")}')" style="background:#25D366; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">📲 WhatsApp Update</button>` : ''}
         ${o.email ? `<button onclick="emailNotifyCustomer('${(o.orderId||'').replace(/'/g,"\\'")}')" style="background:#1976D2; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">📧 Email Update</button>` : ''}
         ${!o.phone && !o.email ? `<span style="font-size:11px; color:var(--text-light);">No contact info saved</span>` : ''}
+        <button onclick="printOrderInvoice('${(o.orderId||'').replace(/'/g,"\\'")}')" style="background:#0B4624; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">🖨️ Invoice</button>
         <button onclick="deleteOrder('${(o.orderId||'').replace(/'/g,"\\'")}')" style="background:var(--danger); color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">🗑️ Delete</button>
       </div>
     </div>
@@ -3709,7 +3885,10 @@ function loadProductsTab(){
     <div class="admin-cat" style="border: 2px solid #FF9800; background: #FFF8E1;">
       <div class="admin-cat-header">
         <span style="font-size: 15px; font-weight: 800; color: #E65100;">📋 Recent Orders</span>
+        <span style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+        <button onclick="printOrdersByStatus(['Pending','Confirmed'])" style="background:#0B4624; color:#fff; border:none; padding:4px 10px; border-radius:6px; cursor:pointer; font-size:11px; font-weight:700;">🖨️ Print all Pending + Confirmed</button>
         <button onclick="flashButton(this); loadRecentOrders();" style="background:#FF9800; color:#fff; border:none; padding:4px 10px; border-radius:6px; cursor:pointer; font-size:11px; font-weight:700;">🔄 Refresh</button>
+        </span>
       </div>
       <p style="font-size:11px; color:var(--text-light); margin: 6px 0 10px;">Shows your most recent orders with a status dropdown you can update (Pending, Confirmed, Preparing, Out for Delivery, Delivered, Cancelled). Requires the Orders Apps Script setup — see setup guide.</p>
       <div id="ordersList">${renderOrdersListHtml()}</div>
